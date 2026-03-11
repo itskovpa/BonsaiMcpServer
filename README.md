@@ -81,7 +81,7 @@ Example `bonsai-mcp.json`:
 }
 ```
 
-## MCP Tools (22)
+## MCP Tools (24)
 
 ### Process & Errors
 | Tool | Description |
@@ -116,6 +116,8 @@ Example `bonsai-mcp.json`:
 | `list_workflows` | List all `.bonsai` files in workspace |
 | `read_expression_code` | Read C# code from ExpressionTransform nodes |
 | `set_expression_code` | Write C# code into ExpressionTransform nodes |
+| `create_workflow` | Create a new empty `.bonsai` file with namespace declarations |
+| `create_pipeline` | Create a linear pipeline (nodes + edges) in one call |
 
 ## Usage Examples
 

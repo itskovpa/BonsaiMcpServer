@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using BonsaiMcpServer.Core;
 using ModelContextProtocol.Server;
 
@@ -289,7 +290,142 @@ public class WorkflowTools
         }
     }
 
+    [McpServerTool, Description("Create a new empty .bonsai workflow file. Use namespace shorthand like 'rx', 'dsp', 'vis' or provide full CLR namespace strings. After creating, use add_node and add_edge to build the workflow, or use create_pipeline for linear pipelines.")]
+    public string create_workflow(
+        [Description("Path for the new .bonsai file (absolute or relative to workspace)")] string path,
+        [Description("Namespaces to include. JSON array of shorthand names (e.g. '[\"rx\",\"dsp\",\"vis\"]') or JSON object of prefix→CLR namespace pairs. Common shorthands: rx, io, dsp, scr, vid, vis, ard, harp, num, win, osc, audio")] string? namespaces = null,
+        [Description("Bonsai version string. Default: '2.4.0'")] string version = "2.4.0")
+    {
+        var fullPath = ResolvePath(path);
+
+        if (File.Exists(fullPath))
+            return $"File already exists: {fullPath}. Use add_node/add_edge to modify it, or choose a different name.";
+
+        // Ensure parent directory exists
+        var dir = Path.GetDirectoryName(fullPath);
+        if (dir != null && !Directory.Exists(dir))
+            Directory.CreateDirectory(dir);
+
+        Dictionary<string, string>? nsDict = null;
+        if (!string.IsNullOrEmpty(namespaces))
+        {
+            nsDict = ParseNamespaces(namespaces);
+            if (nsDict == null)
+                return "Invalid namespaces parameter. Use a JSON array like '[\"rx\",\"dsp\"]' or a JSON object like '{\"rx\":\"clr-namespace:...\"}'.";
+        }
+
+        try
+        {
+            var doc = _parser.CreateEmptyWorkflow(version, nsDict);
+            _parser.SaveWorkflow(doc, fullPath);
+
+            var nsList = nsDict != null ? string.Join(", ", nsDict.Keys) : "none";
+            return $"Created workflow: {fullPath}\nVersion: {version}\nNamespaces: {nsList}\n\nUse add_node and add_edge to build the workflow, or create_pipeline for linear pipelines.";
+        }
+        catch (Exception ex)
+        {
+            return $"Error creating workflow: {ex.Message}";
+        }
+    }
+
+    [McpServerTool, Description("Create a complete linear pipeline in a .bonsai workflow. Adds all nodes and auto-wires them sequentially (node 0 → node 1 → node 2 → ...). Can create a new file or append to an existing one.")]
+    public string create_pipeline(
+        [Description("Path to the .bonsai workflow file")] string path,
+        [Description("JSON array of nodes. Each node: {\"type\":\"Combinator:rx:Timer\",\"properties\":{\"DueTime\":\"PT1S\"}}. The 'type' field uses the same format as add_node.")] string nodes,
+        [Description("Namespaces for new files. JSON array of shorthand names or JSON object. Ignored if file already exists.")] string? namespaces = null,
+        [Description("If true (default), creates a new file. If false, appends to existing file.")] bool createFile = true)
+    {
+        var fullPath = ResolvePath(path);
+
+        // Parse nodes JSON
+        List<WorkflowParser.PipelineNodeSpec> nodeSpecs;
+        try
+        {
+            var jsonNodes = JsonSerializer.Deserialize<List<PipelineNodeInput>>(nodes);
+            if (jsonNodes == null || jsonNodes.Count == 0)
+                return "No nodes specified. Provide a JSON array of node objects.";
+
+            nodeSpecs = jsonNodes.Select(n =>
+                new WorkflowParser.PipelineNodeSpec(n.Type, n.Properties)).ToList();
+        }
+        catch (JsonException ex)
+        {
+            return $"Invalid nodes JSON: {ex.Message}";
+        }
+
+        try
+        {
+            System.Xml.Linq.XDocument doc;
+
+            if (createFile && !File.Exists(fullPath))
+            {
+                var dir = Path.GetDirectoryName(fullPath);
+                if (dir != null && !Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+
+                Dictionary<string, string>? nsDict = null;
+                if (!string.IsNullOrEmpty(namespaces))
+                    nsDict = ParseNamespaces(namespaces);
+
+                doc = _parser.CreateEmptyWorkflow(namespaces: nsDict);
+            }
+            else if (File.Exists(fullPath))
+            {
+                doc = _parser.LoadWorkflow(fullPath);
+            }
+            else
+            {
+                return $"File not found: {fullPath}. Set createFile=true to create a new file.";
+            }
+
+            var indices = _parser.CreatePipeline(doc, nodeSpecs);
+            _parser.SaveWorkflow(doc, fullPath);
+
+            var nodeDescs = nodeSpecs.Select((n, i) => $"  [{indices[i]}] {n.NodeType}").ToList();
+            var edgeDescs = new List<string>();
+            for (int i = 1; i < indices.Count; i++)
+                edgeDescs.Add($"  {indices[i - 1]} → {indices[i]}");
+
+            return $"Created pipeline in: {fullPath}\n\nNodes:\n{string.Join("\n", nodeDescs)}\n\nEdges:\n{string.Join("\n", edgeDescs)}";
+        }
+        catch (Exception ex)
+        {
+            return $"Error creating pipeline: {ex.Message}";
+        }
+    }
+
     #region Helpers
+
+    private static Dictionary<string, string>? ParseNamespaces(string namespaces)
+    {
+        var trimmed = namespaces.Trim();
+        try
+        {
+            if (trimmed.StartsWith("["))
+            {
+                // Array of shorthand names: ["rx", "dsp"]
+                var shortNames = JsonSerializer.Deserialize<List<string>>(trimmed);
+                if (shortNames == null) return null;
+
+                var result = new Dictionary<string, string>();
+                foreach (var name in shortNames)
+                {
+                    if (WorkflowParser.KnownNamespaces.TryGetValue(name, out var clrNs))
+                        result[name] = clrNs;
+                    else
+                        result[name] = name; // assume it's already a CLR namespace
+                }
+                return result;
+            }
+            else if (trimmed.StartsWith("{"))
+            {
+                // Object of prefix → CLR namespace
+                return JsonSerializer.Deserialize<Dictionary<string, string>>(trimmed);
+            }
+        }
+        catch (JsonException) { }
+        return null;
+    }
 
     private string ResolvePath(string path)
     {
@@ -323,4 +459,13 @@ public class WorkflowTools
     }
 
     #endregion
+}
+
+internal class PipelineNodeInput
+{
+    [JsonPropertyName("type")]
+    public string Type { get; set; } = "";
+
+    [JsonPropertyName("properties")]
+    public Dictionary<string, string>? Properties { get; set; }
 }

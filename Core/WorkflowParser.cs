@@ -97,6 +97,28 @@ public class WorkflowParser
         "Combinator", "Builder", "Expression"
     };
 
+    /// <summary>
+    /// Well-known Bonsai namespace prefixes and their CLR namespace strings.
+    /// Used by create_workflow to resolve shorthand like "rx" → full CLR namespace.
+    /// </summary>
+    public static readonly Dictionary<string, string> KnownNamespaces = new()
+    {
+        ["rx"] = "clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core",
+        ["io"] = "clr-namespace:Bonsai.IO;assembly=Bonsai.System",
+        ["dsp"] = "clr-namespace:Bonsai.Dsp;assembly=Bonsai.Dsp",
+        ["scr"] = "clr-namespace:Bonsai.Scripting;assembly=Bonsai.Scripting",
+        ["vid"] = "clr-namespace:Bonsai.Video;assembly=Bonsai.Video",
+        ["vis"] = "clr-namespace:Bonsai.Vision;assembly=Bonsai.Vision",
+        ["ard"] = "clr-namespace:Bonsai.Arduino;assembly=Bonsai.Arduino",
+        ["harp"] = "clr-namespace:Bonsai.Harp;assembly=Bonsai.Harp",
+        ["num"] = "clr-namespace:Bonsai.Numerics;assembly=Bonsai.Numerics",
+        ["win"] = "clr-namespace:Bonsai.Windows.Input;assembly=Bonsai.Windows.Input",
+        ["osc"] = "clr-namespace:Bonsai.Osc;assembly=Bonsai.Osc",
+        ["audio"] = "clr-namespace:Bonsai.Audio;assembly=Bonsai.Audio",
+    };
+
+    public record PipelineNodeSpec(string NodeType, Dictionary<string, string>? Properties = null);
+
     #region File I/O
 
     public XDocument LoadWorkflow(string path)
@@ -116,6 +138,56 @@ public class WorkflowParser
 
         using var writer = XmlWriter.Create(path, settings);
         doc.Save(writer);
+    }
+
+    /// <summary>
+    /// Create a new empty .bonsai workflow XDocument with the required XML structure.
+    /// </summary>
+    public XDocument CreateEmptyWorkflow(string version = "2.4.0",
+        Dictionary<string, string>? namespaces = null)
+    {
+        var root = new XElement(BonsaiNs + "WorkflowBuilder",
+            new XAttribute("Version", version),
+            new XAttribute(XNamespace.Xmlns + "xsi", XsiNs.NamespaceName));
+
+        // Add custom namespace declarations
+        if (namespaces != null)
+        {
+            foreach (var (prefix, clrNs) in namespaces)
+            {
+                root.Add(new XAttribute(XNamespace.Xmlns + prefix, clrNs));
+            }
+        }
+
+        root.Add(new XElement(BonsaiNs + "Workflow",
+            new XElement(BonsaiNs + "Nodes"),
+            new XElement(BonsaiNs + "Edges")));
+
+        return new XDocument(
+            new XDeclaration("1.0", "utf-8", null),
+            root);
+    }
+
+    /// <summary>
+    /// Add a linear pipeline of nodes to a workflow, auto-wiring each node to the next.
+    /// </summary>
+    public List<int> CreatePipeline(XDocument doc, List<PipelineNodeSpec> nodes)
+    {
+        var indices = new List<int>();
+
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            var spec = nodes[i];
+            var idx = AddNode(doc, spec.NodeType, spec.Properties);
+            indices.Add(idx);
+
+            if (i > 0)
+            {
+                AddEdge(doc, indices[i - 1], indices[i]);
+            }
+        }
+
+        return indices;
     }
 
     #endregion

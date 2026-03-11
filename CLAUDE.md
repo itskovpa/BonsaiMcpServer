@@ -63,7 +63,7 @@ The `.mcp.json` in the parent directory configures this server for Claude Code.
 The server's working directory must be set to the Bonsai workspace folder
 (where `bonsai-mcp.json` lives) so it can find the config.
 
-## MCP Tools (22 total)
+## MCP Tools (24 total)
 
 ### Process & Error Tools
 | Tool | Description |
@@ -98,6 +98,8 @@ The server's working directory must be set to the Bonsai workspace folder
 | `list_workflows` | List all .bonsai files in workspace |
 | `read_expression_code` | Read C# code from ExpressionTransform nodes |
 | `set_expression_code` | Write C# code into ExpressionTransform nodes |
+| `create_workflow` | Create a new empty .bonsai file with namespace declarations |
+| `create_pipeline` | Create a linear pipeline (nodes + edges) in one call |
 
 ## Key Patterns
 
