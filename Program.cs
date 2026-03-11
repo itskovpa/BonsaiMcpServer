@@ -42,9 +42,12 @@ Console.Error.Flush();
 var errors = new ErrorCollector();
 var bonsaiProcess = new BonsaiProcess(config, errors);
 
+var workflowParser = new WorkflowParser();
+
 builder.Services.AddSingleton(config);
 builder.Services.AddSingleton(errors);
 builder.Services.AddSingleton(bonsaiProcess);
+builder.Services.AddSingleton(workflowParser);
 
 // Register MCP server with stdio transport and auto-discover tools
 builder.Services.AddMcpServer(options =>

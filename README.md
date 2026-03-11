@@ -12,6 +12,8 @@ Connect this server to Claude Code (or any MCP-compatible client) and interact w
 - **Create Transform Nodes** — Generate custom `Transform<TIn, TOut>` C# classes
 - **Read & Update Extensions** — View and modify existing `.cs` extension files
 - **Reload Extensions** — Hot-reload C# extensions without manually restarting Bonsai
+- **Read & Write Workflow Graphs** — Parse, inspect, and modify `.bonsai` workflow XML (nodes, edges, properties)
+- **Generate Workflows** — Add/remove nodes and connections programmatically
 
 ## Requirements
 
@@ -79,8 +81,9 @@ Example `bonsai-mcp.json`:
 }
 ```
 
-## MCP Tools
+## MCP Tools (22)
 
+### Process & Errors
 | Tool | Description |
 |------|-------------|
 | `run_workflow` | Start a `.bonsai` workflow file |
@@ -88,6 +91,10 @@ Example `bonsai-mcp.json`:
 | `get_status` | Check Bonsai process state and config |
 | `get_errors` | Get recent errors/logs from Bonsai stderr |
 | `clear_errors` | Clear the error buffer |
+
+### Extensions
+| Tool | Description |
+|------|-------------|
 | `reload_extensions` | Reload C# extensions (restarts workflow) |
 | `list_extensions` | List `.cs` files in the Extensions folder |
 | `create_source_node` | Generate a `Source<T>` node |
@@ -95,6 +102,20 @@ Example `bonsai-mcp.json`:
 | `read_extension` | Read an extension `.cs` file |
 | `update_extension` | Update an extension `.cs` file |
 | `list_custom_nodes` | List custom node files |
+
+### Workflow Graph (v2)
+| Tool | Description |
+|------|-------------|
+| `read_workflow` | Parse `.bonsai` file to JSON (nodes, edges, properties) |
+| `get_node` | Get detailed info on a specific node (supports nested paths) |
+| `set_node_property` | Update a property value on any node |
+| `add_node` | Insert a new node into the workflow |
+| `remove_node` | Delete a node and auto-fix edge indices |
+| `add_edge` | Connect two nodes |
+| `remove_edge` | Disconnect two nodes |
+| `list_workflows` | List all `.bonsai` files in workspace |
+| `read_expression_code` | Read C# code from ExpressionTransform nodes |
+| `set_expression_code` | Write C# code into ExpressionTransform nodes |
 
 ## Usage Examples
 
@@ -105,6 +126,10 @@ Once connected, you can ask Claude things like:
 - *"Check for errors in Bonsai"*
 - *"Create a source node that emits timestamps every second"*
 - *"List my custom extensions"*
+- *"Show me the graph structure of RunFlypad2.0.bonsai"*
+- *"Change the COM port on the Device node to COM5"*
+- *"Add a Timer node and connect it to the Merge node"*
+- *"What expression code is in node 3?"*
 
 ## Tech Stack
 
@@ -127,6 +152,9 @@ BonsaiMcpServer/
     ErrorMonitorTools.cs     # get_errors, clear_errors
     ExtensionTools.cs        # reload_extensions, list_extensions
     ScriptingTools.cs        # create_source_node, create_transform_node, etc.
+    WorkflowTools.cs         # read_workflow, add_node, add_edge, etc.
+  Core/
+    WorkflowParser.cs        # .bonsai XML parser and mutator (XDocument-based)
 ```
 
 ## License
