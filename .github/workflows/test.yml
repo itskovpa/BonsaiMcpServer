@@ -1,0 +1,39 @@
+name: Test
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Publish and test both MCP revisions
+        run: |
+          dotnet publish BonsaiMcpServer.csproj -c Release -o bin/publish
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -v
+      - name: Test workflows, packages, and Gallery in Bonsai 2.9.3
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP 'Bonsai-2.9.3'
+          $archive = "$runtime.zip"
+          Invoke-WebRequest https://github.com/bonsai-rx/bonsai/releases/download/2.9.3/Bonsai.zip -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '99dade2e7e91dff99c2016c94d050578383177a7815dc5e655dbd79984f351c0') { throw 'Bonsai archive checksum mismatch' }
+          Expand-Archive $archive $runtime
+          Copy-Item NuGet.Config (Join-Path $runtime 'NuGet.config') -Force
+          $bonsai = Join-Path $runtime 'Bonsai.exe'
+          $restore = Start-Process $bonsai -ArgumentList '--no-editor' -WorkingDirectory $runtime -WindowStyle Hidden -PassThru -Wait
+          if ($restore.ExitCode) { throw "Bonsai restore exited $($restore.ExitCode)" }
+          $env:BONSAI_MCP_PORTABLE_FIXTURE = $runtime
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project tests/BonsaiSmoke -c Release -- bin/publish/BonsaiMcpServer.dll $bonsai

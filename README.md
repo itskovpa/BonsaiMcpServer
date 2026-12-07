@@ -1,98 +1,82 @@
 # Bonsai MCP Server
 
-An MCP (Model Context Protocol) server that enables AI-assisted development for [Bonsai-rx](https://bonsai-rx.org/) — a visual reactive programming framework for .NET.
+Use a local MCP client to edit and run Bonsai workflows, write C# extensions, manage operator packages, and import Gallery examples. Bonsai-rx is a visual reactive programming framework for .NET. [Bonsai-rx](https://bonsai-rx.org/)
 
-Connect this server to Claude Code (or any MCP-compatible client) and interact with Bonsai programmatically: run workflows, create custom C# nodes, monitor errors, and manage extensions — all through natural language.
-
-## Features
-
-- **Run & Stop Workflows** — Launch `.bonsai` files with or without the editor GUI
-- **Error Monitoring** — Capture and inspect Bonsai's stderr/status bar errors in real time
-- **Create Source Nodes** — Generate custom `Source<T>` C# classes from a description
-- **Create Transform Nodes** — Generate custom `Transform<TIn, TOut>` C# classes
-- **Read & Update Extensions** — View and modify existing `.cs` extension files
-- **Reload Extensions** — Hot-reload C# extensions without manually restarting Bonsai
-- **Read & Write Workflow Graphs** — Parse, inspect, and modify `.bonsai` workflow XML (nodes, edges, properties)
-- **Generate Workflows** — Add/remove nodes and connections programmatically
+Version 2.1 uses C# SDK 2.4.1 over stdio. It supports per-request discovery on MCP `2026-07-28` and the initialization handshake on `2025-11-25`. [MCP specification](https://modelcontextprotocol.io/specification/2026-07-28) · [C# SDK](https://www.nuget.org/packages/ModelContextProtocol/2.4.1)
 
 ## Requirements
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- [Bonsai-rx](https://bonsai-rx.org/) (tested with Bonsai 2.4)
-- [Claude Code](https://claude.ai/claude-code) or any MCP client
+- Use Windows to execute Bonsai workflows. Install Bonsai 2.9.3 or restore its portable environment. The graph and C# file tools also work without a running Bonsai process. [Official Bonsai downloads](https://bonsai-rx.org/docs/) · [Portable environments](https://bonsai-rx.org/docs/articles/environments.html)
+- Install the .NET 10 LTS SDK to build the server. A published build runs on the .NET 10 or .NET 8 runtime. [Download .NET](https://dotnet.microsoft.com/download/dotnet/10.0)
+- Use an MCP client that can launch local stdio servers.
 
-## Quick Start
+## Quick start
 
-### 1. Build
+### 1. Get the server
 
-```bash
-cd BonsaiMcpServer
-dotnet build
-dotnet publish -c Release -o bin/publish
+Build the server from the cloned repository.
+
+```powershell
+dotnet publish BonsaiMcpServer.csproj -c Release -o bin/publish
 ```
 
-### 2. Configure for Claude Code
+### 2. Connect a client
 
-Add to your project's local MCP config via the CLI:
-
-```bash
-claude mcp add-json bonsai '{
-  "command": "dotnet",
-  "args": [
-    "run", "--project", "/path/to/BonsaiMcpServer/BonsaiMcpServer.csproj",
-    "--",
-    "--bonsai-exe", "/path/to/Bonsai64.exe",
-    "--workspace", "/path/to/bonsai/workspace"
-  ]
-}' -s local
-```
-
-Or use the published DLL directly:
-
-```bash
-claude mcp add-json bonsai '{
-  "command": "dotnet",
-  "args": ["/path/to/BonsaiMcpServer/bin/publish/BonsaiMcpServer.dll",
-    "--bonsai-exe", "/path/to/Bonsai64.exe",
-    "--workspace", "/path/to/bonsai/workspace"
-  ]
-}' -s local
-```
-
-### 3. Restart Claude Code
-
-The MCP server starts automatically when Claude Code launches.
-
-## Configuration
-
-The server resolves Bonsai paths in this priority order:
-
-1. **CLI arguments** (highest): `--bonsai-exe` and `--workspace`
-2. **Environment variables**: `BONSAI_EXE`, `BONSAI_WORKSPACE`
-3. **Config file**: `bonsai-mcp.json` in the working directory or sibling directories
-4. **Auto-detect**: Searches common installation paths
-
-Example `bonsai-mcp.json`:
+For a client that accepts `mcpServers` JSON, replace the three paths with the absolute paths on your machine. In clients with a configuration form, use the same command and arguments.
 
 ```json
 {
-  "BonsaiExePath": "C:/path/to/Bonsai64.exe",
+  "mcpServers": {
+    "bonsai": {
+      "command": "dotnet",
+      "args": [
+        "C:/Tools/BonsaiMcpServer/BonsaiMcpServer.dll",
+        "--bonsai-exe", "C:/Tools/Bonsai/Bonsai.exe",
+        "--workspace", "C:/Experiments/Scratch"
+      ]
+    }
+  }
+}
+```
+
+Reconnect the client and call `get_status` to check the resolved paths. Use `list_workflows` to inspect that workspace. Running or reloading a workflow executes its operators and local C# with your Windows account's permissions. A workflow connected to hardware can start that hardware immediately.
+
+### 3. Use the bundled skill
+
+Codex discovers [`bonsai-bonvision`](.agents/skills/bonsai-bonvision/SKILL.md) under the checkout's `.agents/skills` directory. From a chat working in this checkout, invoke it as `$bonsai-bonvision` or ask for help with a Bonsai or BonVision workflow. Published server folders also carry the complete skill under `skills/bonsai-bonvision`. To use it in another repository, copy that folder into its `.agents/skills` directory. [Codex skill discovery](https://developers.openai.com/blog/skills-agents-sdk)
+
+## Configuration
+
+The server checks these locations in order.
+
+1. The `--bonsai-exe` and `--workspace` command-line arguments.
+2. The `BONSAI_EXE` and `BONSAI_WORKSPACE` environment variables.
+3. `bonsai-mcp.json` in the working directory or beside the DLL. Source checkouts also look in sibling workspaces.
+4. The first Bonsai installation the server finds and your user profile as the workspace. Set an explicit workspace to change where relative paths and default searches begin. Tools also accept absolute paths.
+
+An example `bonsai-mcp.json` follows.
+
+```json
+{
+  "BonsaiExePath": "C:/path/to/Bonsai.exe",
   "WorkspacePath": "C:/path/to/bonsai/workspace"
 }
 ```
 
-## MCP Tools (24)
+## MCP tools
 
-### Process & Errors
+### Process and errors
+
 | Tool | Description |
 |------|-------------|
 | `run_workflow` | Start a `.bonsai` workflow file |
 | `stop_workflow` | Stop the running Bonsai process |
 | `get_status` | Check Bonsai process state and config |
-| `get_errors` | Get recent errors/logs from Bonsai stderr |
+| `get_errors` | Read recent Bonsai stdout, stderr, and process errors |
 | `clear_errors` | Clear the error buffer |
 
 ### Extensions
+
 | Tool | Description |
 |------|-------------|
 | `reload_extensions` | Reload C# extensions (restarts workflow) |
@@ -103,7 +87,8 @@ Example `bonsai-mcp.json`:
 | `update_extension` | Update an extension `.cs` file |
 | `list_custom_nodes` | List custom node files |
 
-### Workflow Graph (v2)
+### Workflow graph
+
 | Tool | Description |
 |------|-------------|
 | `read_workflow` | Parse `.bonsai` file to JSON (nodes, edges, properties) |
@@ -119,28 +104,54 @@ Example `bonsai-mcp.json`:
 | `create_workflow` | Create a new empty `.bonsai` file with namespace declarations |
 | `create_pipeline` | Create a linear pipeline (nodes + edges) in one call |
 
-## Usage Examples
+### Package manager and Gallery
 
-Once connected, you can ask Claude things like:
+| Tool | Description |
+|------|-------------|
+| `list_bonsai_packages` | List registered packages and whether their configured versions are on disk |
+| `search_bonsai_packages` | Find operator packages on enabled feeds, with the latest matching version per source |
+| `install_bonsai_package` | Install the specified version and resolve dependencies |
+| `update_bonsai_package` | Update an installed package to the specified newer version |
+| `uninstall_bonsai_package` | Remove a package that other installed packages do not require |
+| `search_bonsai_gallery` | Find Gallery workflow packages on enabled feeds |
+| `import_bonsai_gallery_example` | Extract a Gallery package into a new workspace folder |
+| `open_bonsai_gallery` | Open the native Bonsai Gallery on the local Windows desktop |
+
+Package tools use the Bonsai environment beside the configured `--bonsai-exe`. Initialize that environment in Bonsai before changing packages, and close its editor and running workflows before install, update, or removal. Use the official installer or package manager for changes to the editor and its core packages. When a package requires license acceptance, review its terms before passing `acceptLicense: true`. [Bonsai Package Manager](https://bonsai-rx.org/docs/articles/packages.html)
+
+Gallery search and import work headlessly with configured feeds that offer Gallery packages. The first-party catalog is temporarily unavailable according to the Bonsai documentation. An import reports dependency requirements and leaves the example ready for inspection. Install its dependencies separately before running it. [Bonsai Gallery](https://bonsai-rx.org/docs/articles/gallery.html)
+
+## Example prompts
 
 - *"Run my Camera.bonsai workflow"*
 - *"Create a transform node that converts frames to grayscale, applies a threshold, and finds contours"*
 - *"Check for errors in Bonsai"*
 - *"Create a source node that emits timestamps every second"*
 - *"List my custom extensions"*
-- *"Show me the graph structure of RunFlypad2.0.bonsai"*
+- *"Show me the graph structure of example.bonsai"*
 - *"Change the COM port on the Device node to COM5"*
 - *"Add a Timer node and connect it to the Merge node"*
 - *"What expression code is in node 3?"*
 
-## Tech Stack
+## Bonsai compatibility
 
-- .NET 8.0
-- [ModelContextProtocol SDK](https://www.nuget.org/packages/ModelContextProtocol) v1.1.0
-- Microsoft.Extensions.Hosting for DI and lifecycle
-- Stdio transport (newline-delimited JSON)
+New workflows use the 2.9.3 version stamp. Editing an existing workflow preserves its stamp. In `create_pipeline`, use a wrapped operator such as `Combinator:rx:Timer` and a duration such as `PT1S` for its `DueTime`. Install operator packages such as Vision in the selected Bonsai environment before running workflows that use them. [Bonsai operator reference](https://bonsai-rx.org/docs/api/) · [Environment packages](https://bonsai-rx.org/docs/articles/environments.html)
 
-## Project Structure
+Create C# nodes in the folder containing the workflow. The server writes scripts under `Extensions/` and creates a minimal `Extensions.csproj` when needed. Existing project references are preserved. For a workflow in a subfolder, pass that subfolder as `workspacePath` when creating its nodes. With `noEditor=true`, Bonsai runs in application mode, where a workflow with assigned visualizers can still open windows. [Scripting extensions](https://bonsai-rx.org/docs/articles/scripting-extensions.html) · [Bonsai command line](https://bonsai-rx.org/docs/articles/cli.html)
+
+## Run the tests
+
+The protocol suite uses Python's standard library and starts the published server in temporary workspaces. The Windows integration check uses the official C# MCP client and a restored Bonsai executable to compile two generated nodes and check the observed output values.
+
+```powershell
+dotnet publish BonsaiMcpServer.csproj -c Release -o bin/publish
+python -m unittest discover -s tests -v
+dotnet run --project tests/BonsaiSmoke -- bin/publish/BonsaiMcpServer.dll C:/Tools/Bonsai/Bonsai.exe
+```
+
+Set `BONSAI_MCP_PORTABLE_FIXTURE` to an initialized portable Bonsai 2.9.3 folder to run the package and Gallery integration tests. They copy the runtime into temporary folders and use a local test feed.
+
+## Project structure
 
 ```
 BonsaiMcpServer/

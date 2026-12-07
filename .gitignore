@@ -6,3 +6,5 @@ obj/
 *.DotSettings.user
 stderr.txt
 stdout.txt
+graphify-out/
+__pycache__/

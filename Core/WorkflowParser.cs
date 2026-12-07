@@ -106,7 +106,7 @@ public class WorkflowParser
         ["rx"] = "clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core",
         ["io"] = "clr-namespace:Bonsai.IO;assembly=Bonsai.System",
         ["dsp"] = "clr-namespace:Bonsai.Dsp;assembly=Bonsai.Dsp",
-        ["scr"] = "clr-namespace:Bonsai.Scripting;assembly=Bonsai.Scripting",
+        ["scr"] = "clr-namespace:Bonsai.Scripting.Expressions;assembly=Bonsai.Scripting.Expressions",
         ["vid"] = "clr-namespace:Bonsai.Video;assembly=Bonsai.Video",
         ["vis"] = "clr-namespace:Bonsai.Vision;assembly=Bonsai.Vision",
         ["ard"] = "clr-namespace:Bonsai.Arduino;assembly=Bonsai.Arduino",
@@ -136,14 +136,35 @@ public class WorkflowParser
             Encoding = new System.Text.UTF8Encoding(true) // UTF-8 with BOM (Bonsai default)
         };
 
-        using var writer = XmlWriter.Create(path, settings);
-        doc.Save(writer);
+        // Write alongside the destination so the final rename stays on the
+        // same filesystem. A failed serialization must not truncate a workflow.
+        var destination = Path.GetFullPath(path);
+        var tempPath = Path.Combine(Path.GetDirectoryName(destination)!,
+            $".{Path.GetFileName(destination)}.{Guid.NewGuid():N}.tmp");
+        var tempCreated = false;
+        try
+        {
+            using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                tempCreated = true;
+                using var writer = XmlWriter.Create(stream, settings);
+                doc.Save(writer);
+            }
+
+            File.Move(tempPath, destination, overwrite: true);
+            tempCreated = false;
+        }
+        finally
+        {
+            if (tempCreated && File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
     }
 
     /// <summary>
     /// Create a new empty .bonsai workflow XDocument with the required XML structure.
     /// </summary>
-    public XDocument CreateEmptyWorkflow(string version = "2.4.0",
+    public XDocument CreateEmptyWorkflow(string version = "2.9.3",
         Dictionary<string, string>? namespaces = null)
     {
         var root = new XElement(BonsaiNs + "WorkflowBuilder",
@@ -572,6 +593,26 @@ public class WorkflowParser
     {
         XElement newExpr;
 
+        // These nested workflow builders are in Bonsai.Reactive, not the
+        // default workflow namespace. Accept the documented short names too.
+        if (nodeType is "SelectMany" or "Condition" or "Defer" or "CreateObservable")
+            nodeType = "rx:" + nodeType;
+
+        // xsi:type is a QName: XML does not create its namespace declaration
+        // automatically because the type name is stored as an attribute value.
+        var typeName = nodeType.StartsWith("Combinator:")
+            ? nodeType.Substring("Combinator:".Length) : nodeType;
+        if (typeName.Contains(':'))
+        {
+            var prefix = typeName.Split(':')[0];
+            if (doc.Root?.GetNamespaceOfPrefix(prefix) == null)
+            {
+                if (!KnownNamespaces.TryGetValue(prefix, out var namespaceName))
+                    throw new ArgumentException($"Namespace prefix '{prefix}' is not declared. Add it when creating the workflow.");
+                doc.Root!.Add(new XAttribute(XNamespace.Xmlns + prefix, namespaceName));
+            }
+        }
+
         if (nodeType.StartsWith("Combinator:"))
         {
             var innerType = nodeType.Substring("Combinator:".Length);
@@ -590,7 +631,8 @@ public class WorkflowParser
                 }
             }
         }
-        else if (WorkflowContainerTypes.Contains(nodeType))
+        else if (WorkflowContainerTypes.Contains(nodeType) ||
+                 nodeType is "rx:SelectMany" or "rx:Condition" or "rx:Defer" or "rx:CreateObservable")
         {
             newExpr = new XElement(BonsaiNs + "Expression",
                 new XAttribute(XsiNs + "type", nodeType));

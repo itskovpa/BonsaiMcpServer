@@ -1,8 +1,8 @@
 # Bonsai MCP Server
 
-MCP (Model Context Protocol) server for [Bonsai-rx](https://bonsai-rx.org/) - a visual reactive programming framework for .NET.
+MCP server for editing and running Bonsai-rx workflows from a local client. [Bonsai-rx](https://bonsai-rx.org/)
 
-## Project Structure
+## Project structure
 
 ```
 BonsaiMcpServer/
@@ -21,35 +21,38 @@ BonsaiMcpServer/
     WorkflowParser.cs             # XML parser/mutator for .bonsai workflow files
 ```
 
-## Tech Stack
+## Runtime and protocol
 
 - .NET 8.0 console app
-- `ModelContextProtocol` NuGet v1.1.0 (official C# MCP SDK)
+- `ModelContextProtocol` NuGet v2.4.1 (official C# MCP SDK), current wire revision `2026-07-28`
 - `Microsoft.Extensions.Hosting` for DI and lifecycle
-- Stdio transport (newline-delimited JSON, NOT Content-Length framing)
+- Newline-delimited JSON over stdio
 
-## Build & Run
+## Build and run
 
 ```bash
 # Build
 cd BonsaiMcpServer
 dotnet build
 
-# Publish (self-contained)
+# Publish the framework-dependent application
 dotnet publish -c Release -o bin/publish
 
 # Run directly
-dotnet run --project BonsaiMcpServer
+dotnet run --project BonsaiMcpServer.csproj
 ```
 
 ## Configuration
 
-The server reads config in this priority order:
-1. Environment variables: `BONSAI_EXE`, `BONSAI_WORKSPACE`
-2. `bonsai-mcp.json` in the working directory
-3. Auto-detect Bonsai installation
+The server checks settings in this order.
 
-Example `bonsai-mcp.json`:
+1. CLI arguments `--bonsai-exe` and `--workspace`
+2. Environment variables `BONSAI_EXE` and `BONSAI_WORKSPACE`
+3. `bonsai-mcp.json` in the working directory, beside the DLL, or in a sibling workspace of a source checkout
+4. Auto-detected Bonsai installation and the user profile
+
+An example `bonsai-mcp.json` follows.
+
 ```json
 {
   "BonsaiExePath": "C:/path/to/Bonsai64.exe",
@@ -57,15 +60,14 @@ Example `bonsai-mcp.json`:
 }
 ```
 
-## Claude Code Integration
+## Client configuration
 
-The `.mcp.json` in the parent directory configures this server for Claude Code.
-The server's working directory must be set to the Bonsai workspace folder
-(where `bonsai-mcp.json` lives) so it can find the config.
+The README shows a local stdio client configuration with explicit paths to the DLL, Bonsai executable and workspace.
 
-## MCP Tools (24 total)
+## MCP tools
 
-### Process & Error Tools
+### Process and errors
+
 | Tool | Description |
 |------|-------------|
 | `run_workflow` | Start a .bonsai workflow file |
@@ -74,7 +76,8 @@ The server's working directory must be set to the Bonsai workspace folder
 | `get_errors` | Get recent errors/logs from Bonsai |
 | `clear_errors` | Clear the error buffer |
 
-### Extension Tools
+### Extensions
+
 | Tool | Description |
 |------|-------------|
 | `reload_extensions` | Reload C# extensions (restarts workflow) |
@@ -85,7 +88,8 @@ The server's working directory must be set to the Bonsai workspace folder
 | `update_extension` | Update an extension .cs file |
 | `list_custom_nodes` | List custom node files |
 
-### Workflow Graph Tools (v2)
+### Workflow graph
+
 | Tool | Description |
 |------|-------------|
 | `read_workflow` | Parse .bonsai file → JSON with nodes, edges, properties |
@@ -101,11 +105,14 @@ The server's working directory must be set to the Bonsai workspace folder
 | `create_workflow` | Create a new empty .bonsai file with namespace declarations |
 | `create_pipeline` | Create a linear pipeline (nodes + edges) in one call |
 
-## Key Patterns
+The [README](README.md) lists the package and Gallery tools.
+
+## Implementation notes
 
 - Tools use `[McpServerToolType]` and `[McpServerTool]` attributes for auto-discovery
-- DI: `BonsaiConfig`, `ErrorCollector`, `BonsaiProcess`, `WorkflowParser` are registered as singletons
+- The host registers `BonsaiConfig`, `ErrorCollector`, `BonsaiProcess`, and `WorkflowParser` as singletons.
 - All diagnostic output goes to stderr (stdout is reserved for MCP protocol)
 - `ErrorCollector` is a thread-safe ring buffer (default 100 entries)
 - `BonsaiProcess` manages Bonsai.exe lifecycle with state tracking (Stopped/Starting/Running/Error)
 - Generated C# nodes use Source<T> and Transform<TIn,TOut> base classes from Bonsai
+- `PackageTools` and `GalleryTools` use the configured Bonsai environment and its enabled package sources. The Windows PowerShell bridge invokes the package-management APIs bundled with Bonsai.exe.

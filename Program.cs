@@ -4,9 +4,6 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 
-Console.Error.WriteLine("[bonsai-mcp] Starting server...");
-Console.Error.Flush();
-
 // Parse custom args before passing to host builder
 string? argExe = null, argWorkspace = null;
 var hostArgs = new List<string>();
@@ -22,56 +19,35 @@ for (int i = 0; i < args.Length; i++)
 
 var builder = Host.CreateApplicationBuilder(hostArgs.ToArray());
 
-// Suppress logging (MCP uses stdio for protocol messages)
 builder.Logging.ClearProviders();
+builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 
 // Register core services
-var config = BonsaiConfig.Load();
+builder.Services.AddSingleton(BonsaiConfig.Load(argExe, argWorkspace));
+builder.Services.AddSingleton<ErrorCollector>();
+builder.Services.AddSingleton<BonsaiProcess>();
+builder.Services.AddSingleton<BonsaiPackageBackend>();
+builder.Services.AddSingleton<WorkflowParser>();
 
-// Command-line args override everything
-if (!string.IsNullOrEmpty(argExe))
-    config.BonsaiExePath = argExe;
-if (!string.IsNullOrEmpty(argWorkspace))
-    config.WorkspacePath = argWorkspace;
-
-Console.Error.WriteLine($"[bonsai-mcp] Bonsai.exe: {config.BonsaiExePath}");
-Console.Error.WriteLine($"[bonsai-mcp] Workspace: {config.WorkspacePath}");
-Console.Error.Flush();
-
-var errors = new ErrorCollector();
-var bonsaiProcess = new BonsaiProcess(config, errors);
-
-var workflowParser = new WorkflowParser();
-
-builder.Services.AddSingleton(config);
-builder.Services.AddSingleton(errors);
-builder.Services.AddSingleton(bonsaiProcess);
-builder.Services.AddSingleton(workflowParser);
-
-// Register MCP server with stdio transport and auto-discover tools
+// Calls share a workflow directory and one Bonsai process. Finish each
+// read/modify/write operation before another call sees the same state.
+using var toolGate = new SemaphoreSlim(1, 1);
 builder.Services.AddMcpServer(options =>
 {
     options.ServerInfo = new()
     {
         Name = "bonsai-mcp",
-        Version = "1.0.0"
+        Version = typeof(Program).Assembly.GetName().Version!.ToString(3)
     };
 })
 .WithStdioServerTransport()
+.WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, cancellation) =>
+{
+    await toolGate.WaitAsync(cancellation);
+    try { return await next(request, cancellation); }
+    finally { toolGate.Release(); }
+}))
 .WithToolsFromAssembly();
 
-Console.Error.WriteLine("[bonsai-mcp] Server configured, starting host...");
-Console.Error.Flush();
-
-var app = builder.Build();
-
-// Cleanup on shutdown
-var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
-lifetime.ApplicationStopping.Register(() =>
-{
-    Console.Error.WriteLine("[bonsai-mcp] Shutting down...");
-    bonsaiProcess.Dispose();
-});
-
-await app.RunAsync();
+await builder.Build().RunAsync();

@@ -10,16 +10,39 @@ public enum BonsaiState
     Error
 }
 
+public sealed class BonsaiProcessException : Exception
+{
+    public BonsaiProcessException(string message) : base(message) { }
+}
+
 public class BonsaiProcess : IDisposable
 {
     private readonly BonsaiConfig _config;
     private readonly ErrorCollector _errors;
+    private readonly object _stateLock = new();
     private Process? _process;
+    private Process? _lastErrorLoggedProcess;
+    private Process? _stoppingProcess;
     private string? _currentWorkflowPath;
+    private string? _lastWorkflowPath;
+    private string? _lastError;
+    private int? _lastExitCode;
+    private bool _currentNoEditor;
 
     public BonsaiState State { get; private set; } = BonsaiState.Stopped;
     public string? CurrentWorkflowPath => _currentWorkflowPath;
-    public int? ProcessId => _process?.Id;
+    public bool CurrentNoEditor => _currentNoEditor;
+
+    public int? ProcessId
+    {
+        get
+        {
+            var process = _process;
+            if (process == null || HasExited(process)) return null;
+            try { return process.Id; }
+            catch (InvalidOperationException) { return null; }
+        }
+    }
 
     public BonsaiProcess(BonsaiConfig config, ErrorCollector errors)
     {
@@ -29,26 +52,34 @@ public class BonsaiProcess : IDisposable
 
     public async Task<string> StartWorkflow(string workflowPath, bool noEditor = false)
     {
-        if (_process != null && !_process.HasExited)
-            return $"Bonsai is already running (PID: {_process.Id}) with workflow: {_currentWorkflowPath}. Stop it first.";
+        if (_process != null)
+        {
+            if (!HasExited(_process))
+                throw new BonsaiProcessException(
+                    $"Bonsai is already running (PID: {_process.Id}) with workflow: {_currentWorkflowPath}. Stop it first.");
+
+            SetExitedState(_process, _currentWorkflowPath, logError: true);
+            _process.Dispose();
+            _process = null;
+        }
 
         if (!File.Exists(workflowPath))
-            return $"Workflow file not found: {workflowPath}";
+            throw new BonsaiProcessException($"Workflow file not found: {workflowPath}");
 
         if (!File.Exists(_config.BonsaiExePath))
-            return $"Bonsai.exe not found at: {_config.BonsaiExePath}. Set BONSAI_EXE environment variable.";
+            throw new BonsaiProcessException(
+                $"Bonsai.exe not found at: {_config.BonsaiExePath}. Set BONSAI_EXE environment variable.");
 
         State = BonsaiState.Starting;
         _currentWorkflowPath = workflowPath;
-
-        var args = $"\"{workflowPath}\" --start";
-        if (noEditor)
-            args += " --no-editor";
+        _currentNoEditor = noEditor;
+        _lastWorkflowPath = workflowPath;
+        _lastError = null;
+        _lastExitCode = null;
 
         var startInfo = new ProcessStartInfo
         {
             FileName = _config.BonsaiExePath,
-            Arguments = args,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -56,100 +87,227 @@ public class BonsaiProcess : IDisposable
             WorkingDirectory = Path.GetDirectoryName(workflowPath) ?? Directory.GetCurrentDirectory()
         };
 
+        // In Bonsai 2.9.3, --no-editor is application mode and starts the
+        // workflow itself. --start is for editor mode.
+        startInfo.ArgumentList.Add(workflowPath);
+        startInfo.ArgumentList.Add(noEditor ? "--no-editor" : "--start");
+
+        var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+        process.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data != null)
+                _errors.AddOutput(e.Data);
+        };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data != null)
+                _errors.AddError(e.Data);
+        };
+        process.Exited += (_, _) => SetExitedState(process, workflowPath, logError: true);
+        _process = process;
+
+        var started = false;
         try
         {
-            _process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+            started = process.Start();
+            if (!started)
+                throw new InvalidOperationException("The Bonsai process did not start.");
 
-            _process.OutputDataReceived += (_, e) =>
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            await Task.Delay(TimeSpan.FromSeconds(1));
+
+            if (HasExited(process))
             {
-                if (e.Data != null)
-                    _errors.AddOutput(e.Data);
-            };
+                process.WaitForExit(); // Drain redirected output before returning.
+                var exitCode = process.ExitCode;
+                SetExitedState(process, workflowPath, logError: true);
+                ReleaseExitedProcess(process);
 
-            _process.ErrorDataReceived += (_, e) =>
-            {
-                if (e.Data != null)
-                    _errors.AddError(e.Data);
-            };
+                if (exitCode == 0)
+                    return $"Bonsai workflow completed (exit code: 0) with workflow: {workflowPath}";
 
-            _process.Exited += (_, _) =>
-            {
-                State = _process.ExitCode == 0 ? BonsaiState.Stopped : BonsaiState.Error;
-                if (_process.ExitCode != 0)
-                    _errors.AddError($"Bonsai exited with code {_process.ExitCode}", "process");
-            };
-
-            _process.Start();
-            _process.BeginOutputReadLine();
-            _process.BeginErrorReadLine();
-
-            await Task.Delay(1000);
-
-            if (_process.HasExited)
-            {
+                var message = $"Bonsai exited immediately with code {exitCode}. Check get_errors for details.";
+                _lastError = message;
                 State = BonsaiState.Error;
-                return $"Bonsai exited immediately with code {_process.ExitCode}. Check get_errors for details.";
+                throw new BonsaiProcessException(message);
             }
 
-            State = BonsaiState.Running;
-            return $"Bonsai started (PID: {_process.Id}) with workflow: {workflowPath}";
+            lock (_stateLock)
+            {
+                if (ReferenceEquals(_process, process) && !HasExited(process))
+                    State = BonsaiState.Running;
+            }
+
+            return $"Bonsai started (PID: {process.Id}) with workflow: {workflowPath}";
+        }
+        catch (BonsaiProcessException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            State = BonsaiState.Error;
-            _errors.AddError($"Failed to start Bonsai: {ex.Message}", "process");
-            return $"Failed to start Bonsai: {ex.Message}";
+            var message = $"Failed to start Bonsai: {ex.Message}";
+            _errors.AddError(message, "process");
+
+            if (started && !HasExited(process))
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                    await WaitForExitAsync(process, TimeSpan.FromSeconds(3));
+                }
+                catch { }
+            }
+
+            lock (_stateLock)
+            {
+                if (ReferenceEquals(_process, process))
+                    _process = null;
+                _currentWorkflowPath = null;
+                _currentNoEditor = false;
+                _lastWorkflowPath = workflowPath;
+                _lastError = message;
+                _lastExitCode = null;
+                State = BonsaiState.Error;
+            }
+
+            process.Dispose();
+            throw new BonsaiProcessException(message);
         }
     }
 
     public async Task<string> StopWorkflow()
     {
-        if (_process == null || _process.HasExited)
+        var process = _process;
+        if (process == null || HasExited(process))
         {
-            State = BonsaiState.Stopped;
-            _process = null;
+            if (process != null)
+            {
+                SetExitedState(process, _currentWorkflowPath, logError: true);
+                ReleaseExitedProcess(process);
+            }
+
             _currentWorkflowPath = null;
+            _currentNoEditor = false;
+            if (State != BonsaiState.Error)
+                State = BonsaiState.Stopped;
             return "Bonsai is not running.";
         }
 
-        var pid = _process.Id;
-
+        var pid = process.Id;
+        var workflow = _currentWorkflowPath;
+        _stoppingProcess = process;
         try
         {
-            _process.CloseMainWindow();
-            var exited = await WaitForExitAsync(_process, TimeSpan.FromSeconds(5));
+            process.CloseMainWindow();
+            var exited = await WaitForExitAsync(process, TimeSpan.FromSeconds(5));
 
-            if (!exited)
+            if (!exited && !HasExited(process))
             {
-                _process.Kill(entireProcessTree: true);
-                await WaitForExitAsync(_process, TimeSpan.FromSeconds(3));
+                process.Kill(entireProcessTree: true);
+                exited = await WaitForExitAsync(process, TimeSpan.FromSeconds(3));
             }
+
+            if (!exited && !HasExited(process))
+                throw new InvalidOperationException("The process did not exit after force-kill.");
         }
         catch (Exception ex)
         {
+            if (HasExited(process))
+            {
+                SetExitedState(process, workflow, logError: true);
+                _stoppingProcess = null;
+                ReleaseExitedProcess(process);
+                return $"Bonsai stopped (was PID: {pid}, workflow: {workflow})";
+            }
+
+            _stoppingProcess = null;
             _errors.AddError($"Error stopping Bonsai: {ex.Message}", "process");
-        }
-        finally
-        {
-            _process?.Dispose();
-            _process = null;
-            State = BonsaiState.Stopped;
+            throw new BonsaiProcessException($"Error stopping Bonsai: {ex.Message}");
         }
 
-        var workflow = _currentWorkflowPath;
-        _currentWorkflowPath = null;
+        process.WaitForExit();
+        SetExitedState(process, workflow, logError: true);
+        _stoppingProcess = null;
+        ReleaseExitedProcess(process);
         return $"Bonsai stopped (was PID: {pid}, workflow: {workflow})";
     }
 
     public string GetStatus()
     {
-        if (_process == null || _process.HasExited)
+        var process = _process;
+        if (process == null || HasExited(process))
         {
-            State = BonsaiState.Stopped;
+            if (process != null)
+                SetExitedState(process, _currentWorkflowPath, logError: true);
+
+            if (State == BonsaiState.Error)
+            {
+                var exitCode = _lastExitCode.HasValue ? $"\nExit code: {_lastExitCode}" : "";
+                var workflow = _lastWorkflowPath != null ? $"\nWorkflow: {_lastWorkflowPath}" : "";
+                var error = _lastError != null ? $"\nError: {_lastError}" : "";
+                return $"State: Error{exitCode}{workflow}{error}\nBonsai.exe: {_config.BonsaiExePath}\nWorkspace: {_config.WorkspacePath}";
+            }
+
             return $"State: Stopped\nBonsai.exe: {_config.BonsaiExePath}\nWorkspace: {_config.WorkspacePath}";
         }
 
-        return $"State: {State}\nPID: {_process.Id}\nWorkflow: {_currentWorkflowPath}\nBonsai.exe: {_config.BonsaiExePath}\nWorkspace: {_config.WorkspacePath}";
+        return $"State: {State}\nPID: {process.Id}\nWorkflow: {_currentWorkflowPath}\nBonsai.exe: {_config.BonsaiExePath}\nWorkspace: {_config.WorkspacePath}";
+    }
+
+    private void SetExitedState(Process process, string? workflowPath, bool logError)
+    {
+        int exitCode;
+        try
+        {
+            if (!HasExited(process)) return;
+            exitCode = process.ExitCode;
+        }
+        catch (InvalidOperationException) { return; }
+
+        var shouldLogError = false;
+        lock (_stateLock)
+        {
+            var stoppedIntentionally = ReferenceEquals(_stoppingProcess, process);
+            if (logError && exitCode != 0 && !stoppedIntentionally && !ReferenceEquals(_lastErrorLoggedProcess, process))
+            {
+                _lastErrorLoggedProcess = process;
+                shouldLogError = true;
+            }
+
+            if (ReferenceEquals(_process, process))
+            {
+                _lastExitCode = exitCode;
+                _lastWorkflowPath = workflowPath ?? _lastWorkflowPath;
+                _lastError = exitCode == 0 || stoppedIntentionally
+                    ? null
+                    : $"Bonsai exited with code {exitCode}. Check get_errors for details.";
+                State = exitCode == 0 || stoppedIntentionally ? BonsaiState.Stopped : BonsaiState.Error;
+            }
+        }
+
+        if (shouldLogError)
+            _errors.AddError($"Bonsai exited with code {exitCode}", "process");
+    }
+
+    private void ReleaseExitedProcess(Process process)
+    {
+        if (ReferenceEquals(_process, process))
+        {
+            _process = null;
+            _currentWorkflowPath = null;
+                _currentNoEditor = false;
+        }
+
+        process.Dispose();
+    }
+
+    private static bool HasExited(Process process)
+    {
+        try { return process.HasExited; }
+        catch (ObjectDisposedException) { return true; }
+        catch (InvalidOperationException) { return true; }
     }
 
     private static async Task<bool> WaitForExitAsync(Process process, TimeSpan timeout)
@@ -168,11 +326,12 @@ public class BonsaiProcess : IDisposable
 
     public void Dispose()
     {
-        if (_process != null && !_process.HasExited)
+        if (_process != null && !HasExited(_process))
         {
             try { _process.Kill(entireProcessTree: true); }
             catch { }
         }
+
         _process?.Dispose();
     }
 }

@@ -1,0 +1,24 @@
+# Upstream source map
+
+The versions below were checked on 2026-12-07. Check operator names and properties against the versions installed in your project.
+
+| What you need to verify | Source to read first |
+|---|---|
+| Stream semantics, nested operators, and safe graph structure | [Bonsai documentation](https://bonsai-rx.org/docs/) and [pinned documentation source](https://github.com/bonsai-rx/docs/tree/d86877422a0e46924933316e1193d80467026d73). Start with `articles/observables.md`, `articles/workflow-guidelines.md`, and the corresponding `reactive-*.md`. |
+| Exact XML, overload, or observable behavior | [Bonsai 2.9.3 source](https://github.com/bonsai-rx/bonsai/tree/2.9.3). `Bonsai.Core/WorkflowBuilder.cs` owns the serializer, `Bonsai.Core/Expressions` builds graphs and handles mappings, and `Bonsai.Core/Reactive` implements stream operators. Read the operator implementation and one working workflow. |
+| Camera, audio, image math, disk writes, or desktop input | In [Bonsai 2.9.3](https://github.com/bonsai-rx/bonsai/tree/2.9.3), inspect `Bonsai.Vision`, `Bonsai.Audio`, `Bonsai.Dsp`, `Bonsai.System`, and `Bonsai.Windows.Input` respectively. The [operator API reference](https://bonsai-rx.org/docs/api/Bonsai.html) is useful for type and property discovery. |
+| Environment selection, operator installation, and Gallery package format | [Program.cs](https://github.com/bonsai-rx/bonsai/blob/2.9.3/Bonsai/Program.cs), [package manager](https://github.com/bonsai-rx/bonsai/blob/2.9.3/Bonsai.NuGet/PackageManager.cs) and [Gallery extraction conventions](https://github.com/bonsai-rx/bonsai/blob/2.9.3/Bonsai.NuGet/PackageExtensions.cs). These sources distinguish application mode, package administration, and example import. |
+| Expression nodes and local C# extensions | [Expression Scripting repository](https://github.com/bonsai-rx/expression-scripting) and [scripting extension docs](https://bonsai-rx.org/docs/articles/scripting-extensions.html). Expression nodes evaluate typed expressions. Local C# extensions compile from the workflow environment and need their project and package references. |
+| Randomization, sequences, and statistical operators | [Bonsai.Numerics](https://github.com/bonsai-rx/numerics). Check the example's random generator and log the actual stimulus sequence when reproducing a trial. |
+| Device acquisition, event timing, or epoch synchronization with Harp | [Bonsai.Harp](https://github.com/bonsai-rx/harp), the relevant device package, and the [Bonsai synchronization examples](https://github.com/bonsai-rx/docs/blob/d86877422a0e46924933316e1193d80467026d73/tutorials/synching.md). Verify device model, recorded timestamps, and shared timing signals. |
+| BonVision shader resources, view transforms, and stimulus definitions | [BonVision v0.12.0](https://github.com/bonvision/BonVision/tree/v0.12.0). Many operators are embedded `.bonsai` workflows under `BonVision/Environment` and `BonVision/Primitives`. Review the linked workflow and shader for parameters whose units affect the experiment. |
+| BonVision setups and examples to adapt | [BonVision documentation](https://bonvision.github.io/), [pinned examples](https://github.com/bonvision/examples/tree/3918949d48a5bcab7e9d0ae012a2da58fdf2e65e), and [pinned Bonsai psychophysics tutorial](https://github.com/bonsai-rx/docs/blob/d86877422a0e46924933316e1193d80467026d73/tutorials/vision-psychophysics.md). Check each example's assets and package dependencies before running. |
+| Physical calibration and benchmark methods | [BonVision paper](https://elifesciences.org/articles/65541) and [benchmark workflows](https://github.com/bonvision/benchmarks). Reproduce the measurement method with the target apparatus before using its results as evidence. |
+
+For a package outside this map, find its installed package ID and version, inspect its NuGet project or repository link, and read the matching release and operator. Use the [Bonsai GitHub organization](https://github.com/orgs/bonsai-rx/repositories) to locate related projects.
+
+## Tested versions
+
+- Bonsai source `92f4b7248723f56bde3a0bf93d618492ba4f7215` is the published 2.9.3 tag. BonVision source `785fa61d355c2a2fadc441d96012767273260db9` is the v0.12.0 tag.
+- BonVision 0.12.0 installed into a separate Bonsai 2.9.3 environment through the MCP's package tool. Bonsai.Shaders 0.27.1, Bonsai.Numerics 0.9.0, Bonsai.VR 0.6.0, Bonsai.Vision 2.9.3, and Bonsai.Scripting.Expressions 2.10.0 were registered there.
+- The MCP read back the official eight-node [Circle graph](https://github.com/bonvision/examples/blob/3918949d48a5bcab7e9d0ae012a2da58fdf2e65e/Primitives/Circle.bonsai). The native Bonsai serializer and graph builder resolved it in the installed environment without subscribing to it. GPU rendering, visual geometry and physical timing still require tests on the target display.

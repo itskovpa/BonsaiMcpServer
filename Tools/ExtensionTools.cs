@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using BonsaiMcpServer.Core;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
 namespace BonsaiMcpServer.Tools;
@@ -21,10 +22,18 @@ public class ExtensionTools
     {
         var wasRunning = _bonsai.State == BonsaiState.Running;
         var workflowPath = _bonsai.CurrentWorkflowPath;
+        var noEditor = _bonsai.CurrentNoEditor;
 
         if (wasRunning)
         {
-            await _bonsai.StopWorkflow();
+            try
+            {
+                await _bonsai.StopWorkflow();
+            }
+            catch (BonsaiProcessException ex)
+            {
+                throw new McpException(ex.Message);
+            }
             await Task.Delay(500);
         }
 
@@ -32,7 +41,16 @@ public class ExtensionTools
 
         if (wasRunning && workflowPath != null)
         {
-            var startResult = await _bonsai.StartWorkflow(workflowPath);
+            string startResult;
+            try
+            {
+                startResult = await _bonsai.StartWorkflow(workflowPath, noEditor);
+            }
+            catch (BonsaiProcessException ex)
+            {
+                throw new McpException(
+                    $"Extensions reload triggered, but the workflow was stopped and could not be restarted: {ex.Message}");
+            }
             result += $"\nWorkflow restarted: {startResult}";
         }
         else
@@ -50,7 +68,7 @@ public class ExtensionTools
         var extPath = _config.GetExtensionsPath(workspacePath);
 
         if (!Directory.Exists(extPath))
-            return $"Extensions directory not found: {extPath}";
+            throw new McpException($"Extensions directory not found: {extPath}");
 
         var files = Directory.GetFiles(extPath, "*.cs");
 

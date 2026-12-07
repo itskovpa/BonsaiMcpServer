@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using BonsaiMcpServer.Core;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
 namespace BonsaiMcpServer.Tools;
@@ -7,10 +8,12 @@ namespace BonsaiMcpServer.Tools;
 [McpServerToolType]
 public class WorkflowRunnerTools
 {
+    private readonly BonsaiConfig _config;
     private readonly BonsaiProcess _bonsai;
 
-    public WorkflowRunnerTools(BonsaiProcess bonsai)
+    public WorkflowRunnerTools(BonsaiConfig config, BonsaiProcess bonsai)
     {
+        _config = config;
         _bonsai = bonsai;
     }
 
@@ -19,14 +22,38 @@ public class WorkflowRunnerTools
         [Description("Absolute or relative path to the .bonsai workflow file")] string path,
         [Description("If true, run without the Bonsai editor GUI")] bool noEditor = false)
     {
-        var fullPath = Path.GetFullPath(path);
-        return await _bonsai.StartWorkflow(fullPath, noEditor);
+        try
+        {
+            var fullPath = Path.IsPathRooted(path)
+                ? Path.GetFullPath(path)
+                : Path.GetFullPath(Path.Combine(_config.WorkspacePath, path));
+            return await _bonsai.StartWorkflow(fullPath, noEditor);
+        }
+        catch (BonsaiProcessException ex)
+        {
+            throw new McpException(ex.Message);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new McpException($"Invalid workflow path: {ex.Message}");
+        }
+        catch (NotSupportedException ex)
+        {
+            throw new McpException($"Invalid workflow path: {ex.Message}");
+        }
     }
 
     [McpServerTool, Description("Stop the currently running Bonsai workflow. Sends close signal, then force-kills if needed.")]
     public async Task<string> stop_workflow()
     {
-        return await _bonsai.StopWorkflow();
+        try
+        {
+            return await _bonsai.StopWorkflow();
+        }
+        catch (BonsaiProcessException ex)
+        {
+            throw new McpException(ex.Message);
+        }
     }
 
     [McpServerTool, Description("Get the current status of the Bonsai process (running/stopped, PID, workflow path, config).")]

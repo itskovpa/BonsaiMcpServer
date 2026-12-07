@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using BonsaiMcpServer.Core;
+using ModelContextProtocol;
 using ModelContextProtocol.Server;
 
 namespace BonsaiMcpServer.Tools;
@@ -27,7 +28,7 @@ public class WorkflowTools
     {
         var fullPath = ResolvePath(path);
         if (!File.Exists(fullPath))
-            return $"Workflow file not found: {fullPath}";
+            throw new McpException($"Workflow file not found: {fullPath}");
 
         try
         {
@@ -37,7 +38,7 @@ public class WorkflowTools
         }
         catch (Exception ex)
         {
-            return $"Error reading workflow: {ex.Message}";
+            throw new McpException($"Error reading workflow: {ex.Message}");
         }
     }
 
@@ -48,35 +49,27 @@ public class WorkflowTools
     {
         var fullPath = ResolvePath(path);
         if (!File.Exists(fullPath))
-            return $"Workflow file not found: {fullPath}";
+            throw new McpException($"Workflow file not found: {fullPath}");
 
         try
         {
             var doc = _parser.LoadWorkflow(fullPath);
-            var element = _parser.GetNodeElement(doc, nodeIndex);
-            // Parse with full depth to see nested workflow content
-            var info = _parser.ParseWorkflow(
-                new System.Xml.Linq.XDocument(element), depth: -1);
-            // Actually, we need to re-parse just this node. Let's use a simpler approach:
-            var idx = int.Parse(nodeIndex.Split('.').Last());
-            // Re-load and get the detailed parse
-            var fullDoc = _parser.LoadWorkflow(fullPath);
-            var workflow = _parser.ParseWorkflow(fullDoc, depth: -1);
+            var workflow = _parser.ParseWorkflow(doc, depth: -1);
 
             // Navigate to the right node through the nested structure
             var targetNode = NavigateToNode(workflow, nodeIndex);
             if (targetNode == null)
-                return $"Could not find node at path: {nodeIndex}";
+                throw new McpException($"Could not find node at path: {nodeIndex}");
 
             return JsonSerializer.Serialize(targetNode, JsonOpts);
         }
-        catch (ArgumentException ex)
+        catch (McpException)
         {
-            return $"Error: {ex.Message}";
+            throw;
         }
         catch (Exception ex)
         {
-            return $"Error: {ex.Message}";
+            throw new McpException($"Error: {ex.Message}");
         }
     }
 
@@ -89,7 +82,7 @@ public class WorkflowTools
     {
         var fullPath = ResolvePath(path);
         if (!File.Exists(fullPath))
-            return $"Workflow file not found: {fullPath}";
+            throw new McpException($"Workflow file not found: {fullPath}");
 
         try
         {
@@ -100,7 +93,7 @@ public class WorkflowTools
         }
         catch (ArgumentException ex)
         {
-            return $"Error: {ex.Message}";
+            throw new McpException($"Error: {ex.Message}");
         }
     }
 
@@ -113,7 +106,7 @@ public class WorkflowTools
     {
         var fullPath = ResolvePath(path);
         if (!File.Exists(fullPath))
-            return $"Workflow file not found: {fullPath}";
+            throw new McpException($"Workflow file not found: {fullPath}");
 
         Dictionary<string, string>? propDict = null;
         if (!string.IsNullOrEmpty(properties))
@@ -124,7 +117,7 @@ public class WorkflowTools
             }
             catch (JsonException ex)
             {
-                return $"Invalid properties JSON: {ex.Message}";
+                throw new McpException($"Invalid properties JSON: {ex.Message}");
             }
         }
 
@@ -137,7 +130,7 @@ public class WorkflowTools
         }
         catch (Exception ex)
         {
-            return $"Error adding node: {ex.Message}";
+            throw new McpException($"Error adding node: {ex.Message}");
         }
     }
 
@@ -148,7 +141,7 @@ public class WorkflowTools
     {
         var fullPath = ResolvePath(path);
         if (!File.Exists(fullPath))
-            return $"Workflow file not found: {fullPath}";
+            throw new McpException($"Workflow file not found: {fullPath}");
 
         try
         {
@@ -159,7 +152,7 @@ public class WorkflowTools
         }
         catch (ArgumentException ex)
         {
-            return $"Error: {ex.Message}";
+            throw new McpException($"Error: {ex.Message}");
         }
     }
 
@@ -172,7 +165,7 @@ public class WorkflowTools
     {
         var fullPath = ResolvePath(path);
         if (!File.Exists(fullPath))
-            return $"Workflow file not found: {fullPath}";
+            throw new McpException($"Workflow file not found: {fullPath}");
 
         try
         {
@@ -184,7 +177,7 @@ public class WorkflowTools
         }
         catch (ArgumentException ex)
         {
-            return $"Error: {ex.Message}";
+            throw new McpException($"Error: {ex.Message}");
         }
     }
 
@@ -196,7 +189,7 @@ public class WorkflowTools
     {
         var fullPath = ResolvePath(path);
         if (!File.Exists(fullPath))
-            return $"Workflow file not found: {fullPath}";
+            throw new McpException($"Workflow file not found: {fullPath}");
 
         try
         {
@@ -211,7 +204,7 @@ public class WorkflowTools
         }
         catch (Exception ex)
         {
-            return $"Error: {ex.Message}";
+            throw new McpException($"Error: {ex.Message}");
         }
     }
 
@@ -224,7 +217,7 @@ public class WorkflowTools
             basePath = Path.GetFullPath(Path.Combine(_config.WorkspacePath, basePath));
 
         if (!Directory.Exists(basePath))
-            return $"Directory not found: {basePath}";
+            throw new McpException($"Directory not found: {basePath}");
 
         var files = Directory.GetFiles(basePath, "*.bonsai", SearchOption.AllDirectories);
 
@@ -249,7 +242,7 @@ public class WorkflowTools
     {
         var fullPath = ResolvePath(path);
         if (!File.Exists(fullPath))
-            return $"Workflow file not found: {fullPath}";
+            throw new McpException($"Workflow file not found: {fullPath}");
 
         try
         {
@@ -257,13 +250,13 @@ public class WorkflowTools
             var code = _parser.ReadExpressionCode(doc, nodeIndex);
 
             if (code == null)
-                return $"Node at index {nodeIndex} is not a script/expression node or has no expression code.";
+                throw new McpException($"Node at index {nodeIndex} is not a script/expression node or has no expression code.");
 
             return $"Expression code at node {nodeIndex}:\n---\n{code}";
         }
         catch (ArgumentException ex)
         {
-            return $"Error: {ex.Message}";
+            throw new McpException($"Error: {ex.Message}");
         }
     }
 
@@ -275,7 +268,7 @@ public class WorkflowTools
     {
         var fullPath = ResolvePath(path);
         if (!File.Exists(fullPath))
-            return $"Workflow file not found: {fullPath}";
+            throw new McpException($"Workflow file not found: {fullPath}");
 
         try
         {
@@ -286,7 +279,7 @@ public class WorkflowTools
         }
         catch (ArgumentException ex)
         {
-            return $"Error: {ex.Message}";
+            throw new McpException($"Error: {ex.Message}");
         }
     }
 
@@ -294,12 +287,12 @@ public class WorkflowTools
     public string create_workflow(
         [Description("Path for the new .bonsai file (absolute or relative to workspace)")] string path,
         [Description("Namespaces to include. JSON array of shorthand names (e.g. '[\"rx\",\"dsp\",\"vis\"]') or JSON object of prefix→CLR namespace pairs. Common shorthands: rx, io, dsp, scr, vid, vis, ard, harp, num, win, osc, audio")] string? namespaces = null,
-        [Description("Bonsai version string. Default: '2.4.0'")] string version = "2.4.0")
+        [Description("Bonsai version string. Default: '2.9.3'")] string version = "2.9.3")
     {
         var fullPath = ResolvePath(path);
 
         if (File.Exists(fullPath))
-            return $"File already exists: {fullPath}. Use add_node/add_edge to modify it, or choose a different name.";
+            throw new McpException($"File already exists: {fullPath}. Use add_node/add_edge to modify it, or choose a different name.");
 
         // Ensure parent directory exists
         var dir = Path.GetDirectoryName(fullPath);
@@ -311,7 +304,7 @@ public class WorkflowTools
         {
             nsDict = ParseNamespaces(namespaces);
             if (nsDict == null)
-                return "Invalid namespaces parameter. Use a JSON array like '[\"rx\",\"dsp\"]' or a JSON object like '{\"rx\":\"clr-namespace:...\"}'.";
+                throw new McpException("Invalid namespaces parameter. Use a JSON array like '[\"rx\",\"dsp\"]' or a JSON object like '{\"rx\":\"clr-namespace:...\"}'.");
         }
 
         try
@@ -324,7 +317,7 @@ public class WorkflowTools
         }
         catch (Exception ex)
         {
-            return $"Error creating workflow: {ex.Message}";
+            throw new McpException($"Error creating workflow: {ex.Message}");
         }
     }
 
@@ -343,14 +336,14 @@ public class WorkflowTools
         {
             var jsonNodes = JsonSerializer.Deserialize<List<PipelineNodeInput>>(nodes);
             if (jsonNodes == null || jsonNodes.Count == 0)
-                return "No nodes specified. Provide a JSON array of node objects.";
+                throw new McpException("No nodes specified. Provide a JSON array of node objects.");
 
             nodeSpecs = jsonNodes.Select(n =>
                 new WorkflowParser.PipelineNodeSpec(n.Type, n.Properties)).ToList();
         }
         catch (JsonException ex)
         {
-            return $"Invalid nodes JSON: {ex.Message}";
+            throw new McpException($"Invalid nodes JSON: {ex.Message}");
         }
 
         try
@@ -375,7 +368,7 @@ public class WorkflowTools
             }
             else
             {
-                return $"File not found: {fullPath}. Set createFile=true to create a new file.";
+                throw new McpException($"File not found: {fullPath}. Set createFile=true to create a new file.");
             }
 
             var indices = _parser.CreatePipeline(doc, nodeSpecs);
@@ -390,7 +383,7 @@ public class WorkflowTools
         }
         catch (Exception ex)
         {
-            return $"Error creating pipeline: {ex.Message}";
+            throw new McpException($"Error creating pipeline: {ex.Message}");
         }
     }
 

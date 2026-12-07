@@ -9,55 +9,18 @@ public class BonsaiConfig
     public string BonsaiExePath { get; set; } = "";
     public string WorkspacePath { get; set; } = "";
 
-    public static BonsaiConfig Load()
+    public static BonsaiConfig Load(string? executable = null, string? workspace = null)
     {
-        var config = new BonsaiConfig();
-
-        // 1. Environment variables (highest priority)
-        var envExe = Environment.GetEnvironmentVariable("BONSAI_EXE");
-        Console.Error.WriteLine($"[bonsai-mcp] ENV BONSAI_EXE = '{envExe}'");
-        if (!string.IsNullOrEmpty(envExe))
-            config.BonsaiExePath = envExe;
-
-        var envWorkspace = Environment.GetEnvironmentVariable("BONSAI_WORKSPACE");
-        Console.Error.WriteLine($"[bonsai-mcp] ENV BONSAI_WORKSPACE = '{envWorkspace}'");
-        if (!string.IsNullOrEmpty(envWorkspace))
-            config.WorkspacePath = envWorkspace;
-
-        // 2. Config file - check CWD, exe directory, and sibling directories
-        var projectDir = AppContext.BaseDirectory;
-        // Walk up from bin/Debug/net8.0 or bin/publish to find the project root
-        var projectRoot = projectDir;
-        for (int i = 0; i < 5; i++)
+        var config = new BonsaiConfig
         {
-            var parent = Path.GetDirectoryName(projectRoot);
-            if (parent == null) break;
-            projectRoot = parent;
-            if (Directory.GetFiles(projectRoot, "*.csproj").Length > 0) break;
-        }
-        // The parent of the project root is the workspace parent (e.g., "Bonsai related devs")
-        var workspaceParent = Path.GetDirectoryName(projectRoot) ?? projectRoot;
-
-        var searchPaths = new List<string>
-        {
-            Path.Combine(Directory.GetCurrentDirectory(), ConfigFileName),
-            Path.Combine(AppContext.BaseDirectory, ConfigFileName),
+            BonsaiExePath = executable ?? Environment.GetEnvironmentVariable("BONSAI_EXE") ?? "",
+            WorkspacePath = workspace ?? Environment.GetEnvironmentVariable("BONSAI_WORKSPACE") ?? ""
         };
+        if (config.BonsaiExePath.Length > 0 && config.WorkspacePath.Length > 0)
+            return config;
 
-        // Also search sibling directories for bonsai-mcp.json (e.g., Bonsai2.4/)
-        if (Directory.Exists(workspaceParent))
+        foreach (var configPath in ConfigPaths())
         {
-            foreach (var siblingDir in Directory.GetDirectories(workspaceParent))
-            {
-                var candidate = Path.Combine(siblingDir, ConfigFileName);
-                if (!searchPaths.Contains(candidate))
-                    searchPaths.Add(candidate);
-            }
-        }
-
-        foreach (var configPath in searchPaths)
-        {
-            Console.Error.WriteLine($"[bonsai-mcp] Checking config: {configPath} (exists: {File.Exists(configPath)})");
             if (!File.Exists(configPath)) continue;
 
             try
@@ -90,6 +53,23 @@ public class BonsaiConfig
             config.WorkspacePath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
         return config;
+    }
+
+    private static IEnumerable<string> ConfigPaths()
+    {
+        yield return Path.Combine(Directory.GetCurrentDirectory(), ConfigFileName);
+        yield return Path.Combine(AppContext.BaseDirectory, ConfigFileName);
+
+        // Source checkouts historically allowed a config in a sibling workspace.
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        for (int i = 0; i < 6 && directory != null; i++, directory = directory.Parent)
+        {
+            if (!File.Exists(Path.Combine(directory.FullName, "BonsaiMcpServer.csproj"))) continue;
+            if (directory.Parent != null)
+                foreach (var sibling in directory.Parent.EnumerateDirectories())
+                    yield return Path.Combine(sibling.FullName, ConfigFileName);
+            yield break;
+        }
     }
 
     private static string FindBonsaiExe()
@@ -127,8 +107,31 @@ public class BonsaiConfig
 
     public void EnsureExtensionsDirectory(string? workspacePath = null)
     {
-        var extPath = GetExtensionsPath(workspacePath);
-        if (!Directory.Exists(extPath))
-            Directory.CreateDirectory(extPath);
+        var directory = workspacePath ?? WorkspacePath;
+        Directory.CreateDirectory(GetExtensionsPath(directory));
+        var project = Path.Combine(directory, "Extensions.csproj");
+        if (File.Exists(project)) return;
+
+        // Bonsai's script compiler looks for this project next to the workflow.
+        // Publish it as a complete file without replacing an existing project.
+        var temporary = Path.Combine(directory, $"Extensions.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllText(temporary, """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net472</TargetFramework>
+                    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <Compile Include="Extensions/**/*.cs" />
+                    <PackageReference Include="Bonsai.Core" Version="2.9.3" />
+                  </ItemGroup>
+                </Project>
+                """);
+            try { File.Move(temporary, project); }
+            catch (IOException) when (File.Exists(project)) { }
+        }
+        finally { File.Delete(temporary); }
     }
 }
