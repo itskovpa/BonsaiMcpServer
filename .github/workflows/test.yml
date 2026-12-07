@@ -17,12 +17,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - name: Publish and test both MCP revisions
-        run: |
-          dotnet publish BonsaiMcpServer.csproj -c Release -o bin/publish
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m unittest discover -s tests -v
-      - name: Test workflows, packages, and Gallery in Bonsai 2.9.3
+      - name: Publish the MCP server
+        run: dotnet publish BonsaiMcpServer.csproj -c Release -o bin/publish
+      - name: Restore Bonsai 2.9.3 and run the test suites
         run: |
           $runtime = Join-Path $env:RUNNER_TEMP 'Bonsai-2.9.3'
           $archive = "$runtime.zip"

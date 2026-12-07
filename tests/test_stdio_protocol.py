@@ -158,7 +158,9 @@ def bonsai_package_fixture(temp_dir: str) -> tuple[Path, Path, Path]:
     source_runtime = source_runtime.resolve()
     runtime = workspace / "portable"
     if not source_runtime.is_dir():
-        raise RuntimeError(f"Portable Bonsai fixture not found: {source_runtime}")
+        if configured_runtime:
+            raise RuntimeError(f"Portable Bonsai fixture not found: {source_runtime}")
+        raise unittest.SkipTest("Set BONSAI_MCP_PORTABLE_FIXTURE to an initialized portable Bonsai folder.")
     shutil.copytree(source_runtime, runtime)
 
     feed = workspace / "SyntheticFeed"
