@@ -7,14 +7,16 @@ Version 2.1 uses C# SDK 2.4.1 over stdio. It supports per-request discovery on M
 ## Requirements
 
 - Use Windows to execute Bonsai workflows. Install Bonsai 2.9.3 or restore its portable environment. The graph and C# file tools also work without a running Bonsai process. [Official Bonsai downloads](https://bonsai-rx.org/docs/) · [Portable environments](https://bonsai-rx.org/docs/articles/environments.html)
-- Install the .NET 10 LTS SDK to build the server. A published build runs on the .NET 10 or .NET 8 runtime. [Download .NET](https://dotnet.microsoft.com/download/dotnet/10.0)
+- The Windows x64 release includes .NET. To build from source, install the .NET 10 LTS SDK. A framework-dependent build runs on .NET 8 or .NET 10. [Download .NET](https://dotnet.microsoft.com/download/dotnet/10.0)
 - Use an MCP client that can launch local stdio servers.
 
 ## Quick start
 
 ### 1. Get the server
 
-Build the server from the cloned repository.
+Download the self-contained Windows x64 ZIP from [GitHub Releases](https://github.com/itskovpa/BonsaiMcpServer/releases/tag/v2.1.0). Follow [Connect Bonsai MCP](CONNECT.md) to add it to Codex or Claude Code and load the bundled skill.
+
+To build the framework-dependent server from a clone, run the following.
 
 ```powershell
 dotnet publish BonsaiMcpServer.csproj -c Release -o bin/publish
